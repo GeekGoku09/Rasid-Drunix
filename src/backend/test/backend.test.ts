@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { describe, it, beforeEach } from 'node:test';
+import { sha256Hex as isoSha256Hex } from '../../../chaincode/src/isoCrypto.ts';
 import { TokenStatus } from '../../../chaincode/src/types.ts';
 import { RasidOrchestrator } from '../orchestrator.ts';
 
@@ -167,5 +169,52 @@ describe('Rasid Backend, Payment Adapter & Orchestrator — Step 3 Tests', () =>
     const exposureAfter = await orchestrator.getLenderExposureByBuyer();
     assert.equal(exposureAfter[0].totalActiveExposurePaise, 0);
     assert.equal(exposureAfter[0].totalSettledVolumePaise, 54_810_000 + 36_648_000);
+  });
+
+  it('4. Isomorphic SHA-256 parity & Orchestrator Snapshot Export/Import round-trip', async () => {
+    const samples = ['', 'rasid-drunix-test', '27MOCKS1001F1Z5|27MOCKB2002C1Z9|INV-1', '₹10,00,000 MSME Invoice'];
+    for (const sample of samples) {
+      const nodeDigest = createHash('sha256').update(sample, 'utf8').digest('hex');
+      assert.equal(isoSha256Hex(sample), nodeDigest);
+    }
+
+    const created = await orchestrator.createInvoice({
+      irn: '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff',
+      invoiceNumber: 'INV-SNAP-01',
+      sellerGstin: '27MOCKS1001F1Z5',
+      sellerName: 'Snapshot Seller (Mock)',
+      sellerVpa: 'snap.seller@mockupi',
+      buyerGstin: '27MOCKB2002C1Z9',
+      buyerName: 'Snapshot Buyer (Mock)',
+      buyerVpa: 'snap.buyer@mockupi',
+      lineItemsSummary: 'Machined Flanges',
+      faceValuePaise: 50_000_000,
+      dueDate: '2026-12-30',
+    });
+    await orchestrator.acceptInvoice(created.publicState.id);
+    await orchestrator.fundSliceAndOrchestratePayout({
+      tokenId: created.publicState.id,
+      lenderRole: 'LENDER_1',
+      amountPaise: 50_000_000,
+      discountBps: 140,
+    });
+
+    const snapshot = orchestrator.exportSnapshot();
+    const restored = new RasidOrchestrator();
+    restored.importSnapshot(snapshot);
+
+    const restoredInvoices = await restored.listInvoicesForRole('OPERATOR');
+    assert.equal(restoredInvoices.length, 1);
+    assert.equal(restoredInvoices[0].publicState.status, TokenStatus.PAID_OUT);
+    assert.equal(restoredInvoices[0].privateDetails?.invoiceNumber, 'INV-SNAP-01');
+    assert.equal(restored.getEvents().length, orchestrator.getEvents().length);
+    assert.equal(
+      restored.offChainStore.getSettlements().length,
+      orchestrator.offChainStore.getSettlements().length
+    );
+    assert.equal(
+      restored.offChainStore.getEInvoiceByTokenId(created.publicState.id)?.docHash,
+      orchestrator.offChainStore.getEInvoiceByTokenId(created.publicState.id)?.docHash
+    );
   });
 });

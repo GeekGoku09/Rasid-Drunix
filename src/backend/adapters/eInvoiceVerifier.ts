@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+import { sha256Hex } from '../../../chaincode/src/isoCrypto.ts';
 
 export interface EInvoiceDocumentInput {
   irn: string;
@@ -75,7 +75,7 @@ export class MockEInvoiceVerifier implements EInvoiceVerifier {
     }
 
     const normalizedIrn = input.irn.trim().toLowerCase();
-    const irnHash = crypto.createHash('sha256').update(normalizedIrn).digest('hex');
+    const irnHash = sha256Hex(normalizedIrn);
 
     const canonicalPayload = {
       Version: '1.1-MOCK-NIC',
@@ -102,7 +102,7 @@ export class MockEInvoiceVerifier implements EInvoiceVerifier {
     };
 
     const canonicalDocumentJson = JSON.stringify(canonicalPayload);
-    const docHash = crypto.createHash('sha256').update(canonicalDocumentJson).digest('hex');
+    const docHash = sha256Hex(canonicalDocumentJson);
     const nicAckNo = `1126${BigInt(`0x${irnHash.slice(0, 10)}`).toString().slice(0, 11)}`;
 
     return {

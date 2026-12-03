@@ -60,4 +60,25 @@ export class OffChainStore {
     this.einvoicesByTokenId.clear();
     this.settlements = [];
   }
+
+  public exportSnapshot(): {
+    einvoices: OffChainEInvoiceRecord[];
+    settlements: PaymentReceipt[];
+  } {
+    return {
+      einvoices: Array.from(this.einvoicesByDocHash.values()),
+      settlements: [...this.settlements],
+    };
+  }
+
+  public importSnapshot(snapshot: {
+    einvoices: OffChainEInvoiceRecord[];
+    settlements: PaymentReceipt[];
+  }): void {
+    this.clear();
+    for (const record of snapshot.einvoices) {
+      this.saveEInvoice(record);
+    }
+    this.settlements = [...snapshot.settlements];
+  }
 }

@@ -1,5 +1,5 @@
-import crypto from 'node:crypto';
 import { Context, Contract, Info, Returns, Transaction } from './fabricShim.ts';
+import { bytesToUtf8, sha256Hex as isoSha256Hex, utf8ToBytes } from './isoCrypto.ts';
 import {
   ArbitrationOutcome,
   ChildTokenAllocation,
@@ -101,7 +101,7 @@ export function computeLenderReputationScoring(profile: LenderReputationProfile)
 }
 
 export function sha256Hex(input: string): string {
-  return crypto.createHash('sha256').update(input).digest('hex');
+  return isoSha256Hex(input);
 }
 
 export function deriveTokenId(irn: string, sellerGstin: string, buyerGstin: string): string {
@@ -309,7 +309,7 @@ export class ReceivableTokenContract extends Contract {
   }
 
   private emitEvent(ctx: Context, eventName: string, payload: Record<string, unknown>): void {
-    ctx.stub.setEvent(eventName, Buffer.from(JSON.stringify(payload), 'utf8'));
+    ctx.stub.setEvent(eventName, utf8ToBytes(JSON.stringify(payload)));
   }
 
   /**
@@ -342,7 +342,7 @@ export class ReceivableTokenContract extends Contract {
 
     const existingGuardBytes = await ctx.stub.getState(irnGuardKey);
     if (existingGuardBytes && existingGuardBytes.length > 0) {
-      const existingTokenId = Buffer.from(existingGuardBytes).toString('utf8');
+      const existingTokenId = bytesToUtf8(existingGuardBytes);
       throw new Error(
         `DOUBLE_FINANCING_GUARD: E-Invoice IRN is already tokenised under token ${existingTokenId}`
       );
@@ -409,12 +409,12 @@ export class ReceivableTokenContract extends Contract {
       waterfall: null,
     };
 
-    await ctx.stub.putState(irnGuardKey, Buffer.from(tokenId, 'utf8'));
-    await ctx.stub.putState(`TOKEN_${tokenId}`, Buffer.from(JSON.stringify(publicToken), 'utf8'));
+    await ctx.stub.putState(irnGuardKey, utf8ToBytes(tokenId));
+    await ctx.stub.putState(`TOKEN_${tokenId}`, utf8ToBytes(JSON.stringify(publicToken)));
     await ctx.stub.putPrivateData(
       PDC_INVOICE_DETAILS,
       `PDC_${tokenId}`,
-      Buffer.from(JSON.stringify(privateData), 'utf8')
+      utf8ToBytes(JSON.stringify(privateData))
     );
 
     this.emitEvent(ctx, 'TokenMinted', {
@@ -449,7 +449,7 @@ export class ReceivableTokenContract extends Contract {
     publicToken.status = TokenStatus.ACCEPTED;
     publicToken.updatedAt = ctx.stub.getTxTimestamp();
 
-    await ctx.stub.putState(`TOKEN_${tokenId}`, Buffer.from(JSON.stringify(publicToken), 'utf8'));
+    await ctx.stub.putState(`TOKEN_${tokenId}`, utf8ToBytes(JSON.stringify(publicToken)));
 
     this.emitEvent(ctx, 'InvoiceAccepted', {
       tokenId,
@@ -486,11 +486,11 @@ export class ReceivableTokenContract extends Contract {
     publicToken.status = TokenStatus.OFFERED;
     publicToken.updatedAt = ctx.stub.getTxTimestamp();
 
-    await ctx.stub.putState(`TOKEN_${tokenId}`, Buffer.from(JSON.stringify(publicToken), 'utf8'));
+    await ctx.stub.putState(`TOKEN_${tokenId}`, utf8ToBytes(JSON.stringify(publicToken)));
     await ctx.stub.putPrivateData(
       PDC_INVOICE_DETAILS,
       `PDC_${tokenId}`,
-      Buffer.from(JSON.stringify(privateData), 'utf8')
+      utf8ToBytes(JSON.stringify(privateData))
     );
 
     this.emitEvent(ctx, 'TokenOffered', {
@@ -613,18 +613,18 @@ export class ReceivableTokenContract extends Contract {
       waterfall: null,
     };
 
-    await ctx.stub.putState(`TOKEN_${parentTokenId}`, Buffer.from(JSON.stringify(parentPublic), 'utf8'));
+    await ctx.stub.putState(`TOKEN_${parentTokenId}`, utf8ToBytes(JSON.stringify(parentPublic)));
     await ctx.stub.putPrivateData(
       PDC_INVOICE_DETAILS,
       `PDC_${parentTokenId}`,
-      Buffer.from(JSON.stringify(parentPrivate), 'utf8')
+      utf8ToBytes(JSON.stringify(parentPrivate))
     );
 
-    await ctx.stub.putState(`TOKEN_${childTokenId}`, Buffer.from(JSON.stringify(childPublic), 'utf8'));
+    await ctx.stub.putState(`TOKEN_${childTokenId}`, utf8ToBytes(JSON.stringify(childPublic)));
     await ctx.stub.putPrivateData(
       PDC_INVOICE_DETAILS,
       `PDC_${childTokenId}`,
-      Buffer.from(JSON.stringify(childPrivate), 'utf8')
+      utf8ToBytes(JSON.stringify(childPrivate))
     );
 
     this.emitEvent(ctx, 'ChildTokenCarved', {
@@ -731,11 +731,11 @@ export class ReceivableTokenContract extends Contract {
         : TokenStatus.OFFERED;
     publicToken.updatedAt = now;
 
-    await ctx.stub.putState(`TOKEN_${tokenId}`, Buffer.from(JSON.stringify(publicToken), 'utf8'));
+    await ctx.stub.putState(`TOKEN_${tokenId}`, utf8ToBytes(JSON.stringify(publicToken)));
     await ctx.stub.putPrivateData(
       PDC_INVOICE_DETAILS,
       `PDC_${tokenId}`,
-      Buffer.from(JSON.stringify(privateData), 'utf8')
+      utf8ToBytes(JSON.stringify(privateData))
     );
 
     this.emitEvent(ctx, 'SliceFunded', {
@@ -804,7 +804,7 @@ export class ReceivableTokenContract extends Contract {
     publicToken.payoutReferenceUtr = payoutReferenceUtr.trim();
     publicToken.updatedAt = ctx.stub.getTxTimestamp();
 
-    await ctx.stub.putState(`TOKEN_${tokenId}`, Buffer.from(JSON.stringify(publicToken), 'utf8'));
+    await ctx.stub.putState(`TOKEN_${tokenId}`, utf8ToBytes(JSON.stringify(publicToken)));
 
     this.emitEvent(ctx, 'SellerPaidOut', {
       tokenId,
@@ -868,22 +868,22 @@ export class ReceivableTokenContract extends Contract {
       }
       const childBytes = await ctx.stub.getState(`TOKEN_${childPayout.childTokenId}`);
       if (childBytes && childBytes.length > 0) {
-        const childToken = JSON.parse(Buffer.from(childBytes).toString('utf8')) as ReceivableTokenPublic;
+        const childToken = JSON.parse(bytesToUtf8(childBytes)) as ReceivableTokenPublic;
         childToken.status = TokenStatus.REPAID;
         childToken.repaymentReferenceUtr = collectionUtr.trim();
         childToken.updatedAt = now;
         await ctx.stub.putState(
           `TOKEN_${childPayout.childTokenId}`,
-          Buffer.from(JSON.stringify(childToken), 'utf8')
+          utf8ToBytes(JSON.stringify(childToken))
         );
       }
     }
 
-    await ctx.stub.putState(`TOKEN_${tokenId}`, Buffer.from(JSON.stringify(publicToken), 'utf8'));
+    await ctx.stub.putState(`TOKEN_${tokenId}`, utf8ToBytes(JSON.stringify(publicToken)));
     await ctx.stub.putPrivateData(
       PDC_INVOICE_DETAILS,
       `PDC_${tokenId}`,
-      Buffer.from(JSON.stringify(privateData), 'utf8')
+      utf8ToBytes(JSON.stringify(privateData))
     );
 
     this.emitEvent(ctx, 'RepaymentRecorded', {
@@ -944,14 +944,14 @@ export class ReceivableTokenContract extends Contract {
     for (const childId of publicToken.childTokenIds) {
       const childBytes = await ctx.stub.getState(`TOKEN_${childId}`);
       if (childBytes && childBytes.length > 0) {
-        const childToken = JSON.parse(Buffer.from(childBytes).toString('utf8')) as ReceivableTokenPublic;
+        const childToken = JSON.parse(bytesToUtf8(childBytes)) as ReceivableTokenPublic;
         childToken.status = TokenStatus.CLOSED;
         childToken.updatedAt = now;
-        await ctx.stub.putState(`TOKEN_${childId}`, Buffer.from(JSON.stringify(childToken), 'utf8'));
+        await ctx.stub.putState(`TOKEN_${childId}`, utf8ToBytes(JSON.stringify(childToken)));
       }
     }
 
-    await ctx.stub.putState(`TOKEN_${tokenId}`, Buffer.from(JSON.stringify(publicToken), 'utf8'));
+    await ctx.stub.putState(`TOKEN_${tokenId}`, utf8ToBytes(JSON.stringify(publicToken)));
 
     this.emitEvent(ctx, 'TokenClosed', {
       tokenId,
@@ -1025,7 +1025,7 @@ export class ReceivableTokenContract extends Contract {
     publicToken.disputeCase = disputeCase;
     publicToken.updatedAt = now;
 
-    await ctx.stub.putState(`TOKEN_${tokenId}`, Buffer.from(JSON.stringify(publicToken), 'utf8'));
+    await ctx.stub.putState(`TOKEN_${tokenId}`, utf8ToBytes(JSON.stringify(publicToken)));
 
     this.emitEvent(ctx, 'DisputeRaised', {
       tokenId,
@@ -1109,7 +1109,7 @@ export class ReceivableTokenContract extends Contract {
     disputeCase.updatedAt = now;
     publicToken.updatedAt = now;
 
-    await ctx.stub.putState(`TOKEN_${tokenId}`, Buffer.from(JSON.stringify(publicToken), 'utf8'));
+    await ctx.stub.putState(`TOKEN_${tokenId}`, utf8ToBytes(JSON.stringify(publicToken)));
 
     this.emitEvent(ctx, 'DisputeEvidenceSubmitted', {
       tokenId,
@@ -1155,7 +1155,7 @@ export class ReceivableTokenContract extends Contract {
     publicToken.disputeCase.updatedAt = now;
     publicToken.updatedAt = now;
 
-    await ctx.stub.putState(`TOKEN_${tokenId}`, Buffer.from(JSON.stringify(publicToken), 'utf8'));
+    await ctx.stub.putState(`TOKEN_${tokenId}`, utf8ToBytes(JSON.stringify(publicToken)));
 
     this.emitEvent(ctx, 'ArbitrationInvestigationOpened', {
       tokenId,
@@ -1247,11 +1247,11 @@ export class ReceivableTokenContract extends Contract {
     publicToken.status = nextStatus;
     publicToken.updatedAt = now;
 
-    await ctx.stub.putState(`TOKEN_${tokenId}`, Buffer.from(JSON.stringify(publicToken), 'utf8'));
+    await ctx.stub.putState(`TOKEN_${tokenId}`, utf8ToBytes(JSON.stringify(publicToken)));
     await ctx.stub.putPrivateData(
       PDC_INVOICE_DETAILS,
       `PDC_${tokenId}`,
-      Buffer.from(JSON.stringify(privateData), 'utf8')
+      utf8ToBytes(JSON.stringify(privateData))
     );
 
     this.emitEvent(ctx, 'DisputeRuled', {
@@ -1330,7 +1330,7 @@ export class ReceivableTokenContract extends Contract {
     if (!bytes || bytes.length === 0) {
       return this.createDefaultReputationProfile(lenderOrg);
     }
-    return JSON.parse(Buffer.from(bytes).toString('utf8')) as LenderReputationProfile;
+    return JSON.parse(bytesToUtf8(bytes)) as LenderReputationProfile;
   }
 
   @Transaction(false)
@@ -1388,7 +1388,7 @@ export class ReceivableTokenContract extends Contract {
 
     await ctx.stub.putState(
       `REPUTATION_${lenderOrg}`,
-      Buffer.from(JSON.stringify(profile), 'utf8')
+      utf8ToBytes(JSON.stringify(profile))
     );
 
     this.emitEvent(ctx, 'LenderReputationUpdated', {
@@ -1443,7 +1443,7 @@ export class ReceivableTokenContract extends Contract {
 
     await ctx.stub.putState(
       `REPUTATION_${lenderOrg}`,
-      Buffer.from(JSON.stringify(profile), 'utf8')
+      utf8ToBytes(JSON.stringify(profile))
     );
 
     this.emitEvent(ctx, 'LenderReputationUpdated', {
@@ -1491,7 +1491,7 @@ export class ReceivableTokenContract extends Contract {
 
     await ctx.stub.putState(
       `REPUTATION_${lenderOrg}`,
-      Buffer.from(JSON.stringify(profile), 'utf8')
+      utf8ToBytes(JSON.stringify(profile))
     );
 
     this.emitEvent(ctx, 'LenderReputationUpdated', {
@@ -1539,7 +1539,7 @@ export class ReceivableTokenContract extends Contract {
 
     await ctx.stub.putState(
       `REPUTATION_${lenderOrg}`,
-      Buffer.from(JSON.stringify(profile), 'utf8')
+      utf8ToBytes(JSON.stringify(profile))
     );
 
     this.emitEvent(ctx, 'LenderReputationUpdated', {
@@ -1561,7 +1561,7 @@ export class ReceivableTokenContract extends Contract {
     if (!bytes || bytes.length === 0) {
       throw new Error(`TOKEN_NOT_FOUND: ReceivableToken '${tokenId}' does not exist on ledger`);
     }
-    return JSON.parse(Buffer.from(bytes).toString('utf8')) as ReceivableTokenPublic;
+    return JSON.parse(bytesToUtf8(bytes)) as ReceivableTokenPublic;
   }
 
   @Transaction(false)
@@ -1570,7 +1570,7 @@ export class ReceivableTokenContract extends Contract {
     if (!bytes || bytes.length === 0) {
       throw new Error(`PDC_RECORD_NOT_FOUND: Private invoice details for '${tokenId}' not found`);
     }
-    return JSON.parse(Buffer.from(bytes).toString('utf8')) as ReceivableTokenPrivate;
+    return JSON.parse(bytesToUtf8(bytes)) as ReceivableTokenPrivate;
   }
 
   @Transaction(false)
@@ -1580,7 +1580,7 @@ export class ReceivableTokenContract extends Contract {
     for (const key of keys) {
       const bytes = await ctx.stub.getState(key);
       if (bytes && bytes.length > 0) {
-        tokens.push(JSON.parse(Buffer.from(bytes).toString('utf8')) as ReceivableTokenPublic);
+        tokens.push(JSON.parse(bytesToUtf8(bytes)) as ReceivableTokenPublic);
       }
     }
     return tokens.sort((a, b) => b.createdAt.localeCompare(a.createdAt));

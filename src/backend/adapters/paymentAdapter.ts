@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+import { sha256Hex } from '../../../chaincode/src/isoCrypto.ts';
 
 export type PaymentRail = 'UPI' | 'IMPS';
 
@@ -106,13 +106,40 @@ export class MockUpiAdapter implements PaymentAdapter {
     this.transientFailuresRemaining = 0;
   }
 
+  public exportSnapshot(): {
+    idempotencyRecords: PaymentReceipt[];
+    utrRecords: UtrReconciliationRecord[];
+    transientFailuresRemaining: number;
+  } {
+    return {
+      idempotencyRecords: Array.from(this.idempotencyStore.values()),
+      utrRecords: Array.from(this.utrLedger.values()),
+      transientFailuresRemaining: this.transientFailuresRemaining,
+    };
+  }
+
+  public importSnapshot(snapshot: {
+    idempotencyRecords: PaymentReceipt[];
+    utrRecords: UtrReconciliationRecord[];
+    transientFailuresRemaining: number;
+  }): void {
+    this.clear();
+    for (const rec of snapshot.idempotencyRecords) {
+      this.idempotencyStore.set(rec.idempotencyKey, rec);
+    }
+    for (const utrRec of snapshot.utrRecords) {
+      this.utrLedger.set(utrRec.utr, utrRec);
+    }
+    this.transientFailuresRemaining = snapshot.transientFailuresRemaining ?? 0;
+  }
+
   private async delay(ms: number): Promise<void> {
     if (ms <= 0) return;
     await new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   private generateUtr(rail: PaymentRail, seed: string): string {
-    const hash = crypto.createHash('sha256').update(seed).digest('hex');
+    const hash = sha256Hex(seed);
     const numericDigits = BigInt(`0x${hash.slice(0, 12)}`)
       .toString()
       .padStart(12, '0')
@@ -247,8 +274,9 @@ export class NpciSandboxAdapter implements PaymentAdapter {
   private readonly pspOrgId: string;
 
   constructor(options?: { endpointUrl?: string; pspOrgId?: string }) {
-    this.endpointUrl = options?.endpointUrl ?? process.env.NPCI_SANDBOX_URL ?? 'https://sandbox.npci.org.in/upi/v2.0';
-    this.pspOrgId = options?.pspOrgId ?? process.env.NPCI_PSP_ORG_ID ?? 'UNCONFIGURED_PSP_ORG';
+    const env = typeof process !== 'undefined' && process.env ? process.env : {};
+    this.endpointUrl = options?.endpointUrl ?? env.NPCI_SANDBOX_URL ?? 'https://sandbox.npci.org.in/upi/v2.0';
+    this.pspOrgId = options?.pspOrgId ?? env.NPCI_PSP_ORG_ID ?? 'UNCONFIGURED_PSP_ORG';
   }
 
   public async disbursePayout(req: PaymentRequest): Promise<PaymentReceipt> {

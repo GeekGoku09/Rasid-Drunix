@@ -4,6 +4,7 @@ import { ExposureAndAuditView } from './components/ExposureAndAuditView.tsx';
 import { LenderView } from './components/LenderView.tsx';
 import { LedgerEventFeed } from './components/LedgerEventFeed.tsx';
 import { SellerView } from './components/SellerView.tsx';
+import * as rasidClient from './services/rasidClient.ts';
 import {
   BuyerExposureSummary,
   LedgerEventRecord,
@@ -24,6 +25,7 @@ export default function App() {
   const [events, setEvents] = useState<LedgerEventRecord[]>([]);
   const [settlements, setSettlements] = useState<PaymentReceipt[]>([]);
   const [blockHeight, setBlockHeight] = useState<number>(100);
+  const [runtimeMode, setRuntimeMode] = useState<'server' | 'browser'>('browser');
   const [activeAdapterName, setActiveAdapterName] = useState<string>(
     'MockUpiAdapter (Simulated NPCI UPI 2.0 / IMPS Switch)'
   );
@@ -42,29 +44,21 @@ export default function App() {
     async (roleOverride?: RoleView) => {
       const roleToFetch = roleOverride ?? currentRole;
       try {
-        const [invRes, expRes, evtRes] = await Promise.all([
-          fetch(`/api/invoices?role=${roleToFetch}`),
-          fetch('/api/exposure'),
-          fetch('/api/events'),
+        const [mode, invData, expData, evtData] = await Promise.all([
+          rasidClient.getRuntimeMode(),
+          rasidClient.fetchInvoices(roleToFetch),
+          rasidClient.fetchExposure(),
+          rasidClient.fetchEvents(),
         ]);
-        if (invRes.ok) {
-          const invData = await invRes.json();
-          setInvoices(invData.invoices ?? []);
-          setBlockHeight(invData.blockHeight ?? 100);
-          setActiveAdapterName(invData.activePaymentAdapter ?? '');
-          setActiveAdapterKey(invData.activeAdapterKey ?? 'mock_upi');
-        }
-        if (expRes.ok) {
-          const expData = await expRes.json();
-          setExposure(expData.exposure ?? []);
-          setReputations(expData.reputations ?? []);
-        }
-        if (evtRes.ok) {
-          const evtData = await evtRes.json();
-          setEvents(evtData.events ?? []);
-          setSettlements(evtData.settlements ?? []);
-          setBlockHeight(evtData.blockHeight ?? 100);
-        }
+        setRuntimeMode(mode);
+        setInvoices(invData.invoices ?? []);
+        setBlockHeight(invData.blockHeight ?? evtData.blockHeight ?? 100);
+        setActiveAdapterName(invData.activePaymentAdapter ?? evtData.activePaymentAdapter ?? '');
+        setActiveAdapterKey(invData.activeAdapterKey ?? evtData.activeAdapterKey ?? 'mock_upi');
+        setExposure(expData.exposure ?? []);
+        setReputations(expData.reputations ?? []);
+        setEvents(evtData.events ?? []);
+        setSettlements(evtData.settlements ?? []);
       } catch (err) {
         console.error('Failed to refresh state:', err);
       }
@@ -76,40 +70,25 @@ export default function App() {
     refreshAll();
   }, [refreshAll]);
 
-  const apiCall = async <T,>(
-    url: string,
-    options: RequestInit,
+  const runAction = async <T,>(
+    fn: () => Promise<T>,
     successMsg?: string
   ): Promise<T | null> => {
     setBusy(true);
     setBanner(null);
     try {
-      const res = await fetch(url, {
-        ...options,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(options.headers ?? {}),
-        },
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setBanner({
-          type: 'error',
-          message: data.error || `Request failed with status ${res.status}`,
-        });
-        await refreshAll();
-        return null;
-      }
+      const result = await fn();
       if (successMsg) {
         setBanner({ type: 'success', message: successMsg });
       }
       await refreshAll();
-      return data as T;
+      return result;
     } catch (err) {
       setBanner({
         type: 'error',
         message: err instanceof Error ? err.message : String(err),
       });
+      await refreshAll();
       return null;
     } finally {
       setBusy(false);
@@ -130,11 +109,7 @@ export default function App() {
       const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
       // Ensure MockUpiAdapter is selected
-      await fetch('/api/adapter', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adapterKey: 'mock_upi' }),
-      });
+      await rasidClient.updatePaymentAdapter({ adapterKey: 'mock_upi' });
 
       // Step 1: Seller uploads E-Invoice
       setActiveTab('SELLER');
@@ -142,24 +117,19 @@ export default function App() {
         'Step 1/6 [SellerOrgMSP]: Uploading ₹10,00,000 GSTN E-Invoice & minting ReceivableToken…'
       );
       const demoIrn = `demo90s-${Date.now()}-${Math.random().toString(16).slice(2, 14)}-npci-drunix`;
-      const createRes = await fetch('/api/invoices', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          irn: demoIrn,
-          invoiceNumber: `INV-DEMO-${Math.floor(1000 + Math.random() * 8999)}`,
-          sellerGstin: '27MOCKS1001F1Z5',
-          sellerName: 'Bharat Precision Gears MSME (Mock)',
-          sellerVpa: 'bharatgears.msme@mockupi',
-          buyerGstin: '27MOCKB2002C1Z9',
-          buyerName: 'Tata AutoComp Systems Demo (Mock)',
-          buyerVpa: 'tataautocomp.corp@mockupi',
-          lineItemsSummary: '500x CNC Forged Transmission Shafts (Live 90s Demo)',
-          faceValuePaise: 100_000_000, // ₹10,00,000.00
-          dueDate: '2026-12-28',
-        }),
+      const created = await rasidClient.createInvoice({
+        irn: demoIrn,
+        invoiceNumber: `INV-DEMO-${Math.floor(1000 + Math.random() * 8999)}`,
+        sellerGstin: '27MOCKS1001F1Z5',
+        sellerName: 'Bharat Precision Gears MSME (Mock)',
+        sellerVpa: 'bharatgears.msme@mockupi',
+        buyerGstin: '27MOCKB2002C1Z9',
+        buyerName: 'Tata AutoComp Systems Demo (Mock)',
+        buyerVpa: 'tataautocomp.corp@mockupi',
+        lineItemsSummary: '500x CNC Forged Transmission Shafts (Live 90s Demo)',
+        faceValuePaise: 100_000_000, // ₹10,00,000.00
+        dueDate: '2026-12-28',
       });
-      const created = (await createRes.json()) as RoleScopedInvoiceDTO;
       const tokenId = created.publicState.id;
       await refreshAll('SELLER');
       await pause(900);
@@ -169,11 +139,7 @@ export default function App() {
       setDemoStepMessage(
         `Step 2/6 [BuyerOrgMSP]: Buyer accepting ${tokenId} & opening token for fractional funding…`
       );
-      await fetch(`/api/invoices/${tokenId}/accept`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ autoOffer: true, maxDiscountBps: 250 }),
-      });
+      await rasidClient.acceptInvoice(tokenId, { autoOffer: true, maxDiscountBps: 250 });
       await refreshAll('BUYER');
       await pause(900);
 
@@ -182,15 +148,12 @@ export default function App() {
       setDemoStepMessage(
         `Step 3/6 [SellerOrgMSP · Stretch Goal]: Carving ₹50,000 Child Token for Tier-2 Sub-Supplier (Kaveri Alloy Castings)…`
       );
-      await fetch(`/api/invoices/${tokenId}/carve-child`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          subSupplierGstin: '27MOCKV3003K1Z1',
-          subSupplierName: 'Kaveri Alloy Castings Tier-2 MSME (Mock)',
-          amountPaise: 5_000_000, // ₹50,000.00
-          subSupplierVpa: 'kaverialloys.tier2@mockupi',
-        }),
+      await rasidClient.carveChildToken({
+        parentTokenId: tokenId,
+        subSupplierGstin: '27MOCKV3003K1Z1',
+        subSupplierName: 'Kaveri Alloy Castings Tier-2 MSME (Mock)',
+        amountPaise: 5_000_000, // ₹50,000.00
+        subSupplierVpa: 'kaverialloys.tier2@mockupi',
       });
       await refreshAll('SELLER');
       await pause(900);
@@ -200,16 +163,12 @@ export default function App() {
       setDemoStepMessage(
         `Step 4/6 [Lender1OrgMSP]: SIDBI Factoring Desk funding 60% slice (₹6,00,000 at 150 bps)…`
       );
-      await fetch('/api/fund', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          tokenId,
-          lenderRole: 'LENDER_1',
-          amountPaise: 60_000_000,
-          discountBps: 150,
-          rail: 'UPI',
-        }),
+      await rasidClient.fundSlice({
+        tokenId,
+        lenderRole: 'LENDER_1',
+        amountPaise: 60_000_000,
+        discountBps: 150,
+        rail: 'UPI',
       });
       await refreshAll('LENDER_1');
       await pause(900);
@@ -219,18 +178,13 @@ export default function App() {
       setDemoStepMessage(
         `Step 5/6 [Lender2OrgMSP -> OperatorMSP]: Kotak funding remaining 40% slice (₹4,00,000 at 180 bps) -> Auto-Payout to Seller…`
       );
-      const fund2Res = await fetch('/api/fund', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          tokenId,
-          lenderRole: 'LENDER_2',
-          amountPaise: 40_000_000,
-          discountBps: 180,
-          rail: 'UPI',
-        }),
+      const fund2Data = await rasidClient.fundSlice({
+        tokenId,
+        lenderRole: 'LENDER_2',
+        amountPaise: 40_000_000,
+        discountBps: 180,
+        rail: 'UPI',
       });
-      const fund2Data = await fund2Res.json();
       await refreshAll('LENDER_2');
       await pause(1000);
 
@@ -239,16 +193,11 @@ export default function App() {
       setDemoStepMessage(
         `Step 6/6 [BuyerOrgMSP -> Waterfall]: Buyer repaying ₹10,00,000 -> Splitting principal + discount to Lenders, Child Token Supplier, and Seller Remainder…`
       );
-      const repayRes = await fetch('/api/repay', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          tokenId,
-          repaymentAmountPaise: 100_000_000,
-          rail: 'UPI',
-        }),
+      const repayData = await rasidClient.repayInvoice({
+        tokenId,
+        repaymentAmountPaise: 100_000_000,
+        rail: 'UPI',
       });
-      const repayData = await repayRes.json();
       setActiveTab('SELLER');
       await refreshAll('SELLER');
 
@@ -360,7 +309,10 @@ export default function App() {
             type="button"
             disabled={busy}
             onClick={() =>
-              apiCall('/api/demo/reset', { method: 'POST' }, 'Ledger reset to initial seed state.')
+              runAction(
+                () => rasidClient.resetSeedData(),
+                'Ledger reset to initial seed state.'
+              )
             }
             className="px-3.5 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded hover:bg-slate-50 transition-colors whitespace-nowrap disabled:opacity-50"
           >
@@ -397,6 +349,15 @@ export default function App() {
                   : activeTab === 'LENDER_2'
                   ? 'Lender2OrgMSP'
                   : 'OperatorMSP'}
+              </span>
+            </span>
+            <span aria-hidden="true" className="text-slate-500">·</span>
+            <span>
+              Runtime:{' '}
+              <span className="font-mono text-slate-200">
+                {runtimeMode === 'browser'
+                  ? 'Browser-Bundled Ledger (localStorage)'
+                  : 'Node Gateway Server'}
               </span>
             </span>
             <span aria-hidden="true" className="text-slate-500">·</span>
@@ -450,23 +411,20 @@ export default function App() {
               invoices={invoices}
               busy={busy}
               onUploadInvoice={async (payload) => {
-                await apiCall(
-                  '/api/invoices',
-                  { method: 'POST', body: JSON.stringify(payload) },
+                await runAction(
+                  () => rasidClient.createInvoice(payload),
                   `Minted ReceivableToken from E-Invoice ${payload.invoiceNumber} (Status: CREATED). Switch to Buyer Desk to accept.`
                 );
               }}
               onCarveChildToken={async (params) => {
-                await apiCall(
-                  `/api/invoices/${params.parentTokenId}/carve-child`,
-                  { method: 'POST', body: JSON.stringify(params) },
+                await runAction(
+                  () => rasidClient.carveChildToken(params),
                   `Carved Sub-Tier Child Token (${formatInrFromPaise(params.amountPaise)}) for ${params.subSupplierName}. Will be settled atomically in parent waterfall.`
                 );
               }}
               onCloseToken={async (tokenId) => {
-                await apiCall(
-                  `/api/invoices/${tokenId}/close`,
-                  { method: 'POST', body: JSON.stringify({ role: 'SELLER' }) },
+                await runAction(
+                  () => rasidClient.closeToken(tokenId, 'SELLER'),
                   `Closed ReceivableToken ${tokenId} on Drunix ledger.`
                 );
               }}
@@ -478,22 +436,14 @@ export default function App() {
               invoices={invoices}
               busy={busy}
               onAcceptInvoice={async (tokenId) => {
-                await apiCall(
-                  `/api/invoices/${tokenId}/accept`,
-                  { method: 'POST', body: JSON.stringify({ autoOffer: true }) },
+                await runAction(
+                  () => rasidClient.acceptInvoice(tokenId, { autoOffer: true }),
                   `BuyerOrgMSP accepted ${tokenId} and listed it for multi-lender fractional funding (OFFERED).`
                 );
               }}
               onRepayInvoice={async ({ tokenId, repaymentAmountPaise, rail }) => {
-                const res = await apiCall<{
-                  collectionReceipt: PaymentReceipt;
-                  payoutReceipts: PaymentReceipt[];
-                }>(
-                  '/api/repay',
-                  {
-                    method: 'POST',
-                    body: JSON.stringify({ tokenId, repaymentAmountPaise, rail }),
-                  }
+                const res = await runAction(() =>
+                  rasidClient.repayInvoice({ tokenId, repaymentAmountPaise, rail })
                 );
                 if (res) {
                   setBanner({
@@ -503,16 +453,14 @@ export default function App() {
                 }
               }}
               onRaiseDispute={async (tokenId, reason) => {
-                await apiCall(
-                  `/api/invoices/${tokenId}/dispute`,
-                  { method: 'POST', body: JSON.stringify({ reason, role: 'BUYER' }) },
+                await runAction(
+                  () => rasidClient.raiseDispute({ tokenId, reason, role: 'BUYER' }),
                   `Dispute raised on ${tokenId} by BuyerOrgMSP.`
                 );
               }}
               onCloseToken={async (tokenId) => {
-                await apiCall(
-                  `/api/invoices/${tokenId}/close`,
-                  { method: 'POST', body: JSON.stringify({ role: 'BUYER' }) },
+                await runAction(
+                  () => rasidClient.closeToken(tokenId, 'BUYER'),
                   `Closed ReceivableToken ${tokenId}.`
                 );
               }}
@@ -527,13 +475,7 @@ export default function App() {
               reputations={reputations}
               busy={busy}
               onFundSlice={async (params) => {
-                const res = await apiCall<{
-                  invoice: RoleScopedInvoiceDTO;
-                  autoPayoutReceipt: PaymentReceipt | null;
-                }>('/api/fund', {
-                  method: 'POST',
-                  body: JSON.stringify(params),
-                });
+                const res = await runAction(() => rasidClient.fundSlice(params));
                 if (res) {
                   if (res.autoPayoutReceipt) {
                     setBanner({
@@ -561,40 +503,32 @@ export default function App() {
               activeAdapterName={activeAdapterName}
               busy={busy}
               onSwitchAdapter={async (key) => {
-                await apiCall(
-                  '/api/adapter',
-                  { method: 'POST', body: JSON.stringify({ adapterKey: key }) },
+                await runAction(
+                  () => rasidClient.updatePaymentAdapter({ adapterKey: key }),
                   `Switched active PaymentAdapter to ${key === 'mock_upi' ? 'MockUpiAdapter' : 'NpciSandboxAdapter (Stub)'}.`
                 );
               }}
               onArmTransientFailure={async () => {
-                await apiCall(
-                  '/api/adapter',
-                  { method: 'POST', body: JSON.stringify({ armTransientFailures: 1 }) },
+                await runAction(
+                  () => rasidClient.updatePaymentAdapter({ armTransientFailures: 1 }),
                   'Armed 1 simulated NPCI UPI switch timeout (U28). The next payout/collection will fail once and automatically recover via exponential backoff retry with the same Idempotency-Key.'
                 );
               }}
               onRaiseDispute={async (tokenId, reason, role) => {
-                await apiCall(
-                  `/api/invoices/${tokenId}/dispute`,
-                  { method: 'POST', body: JSON.stringify({ reason, role }) },
+                await runAction(
+                  () => rasidClient.raiseDispute({ tokenId, reason, role }),
                   `Dispute raised on ${tokenId} by ${role} — Dispute Distribution bar chart & docket updated.`
                 );
               }}
               onSubmitEvidence={async ({ tokenId, statement, role }) => {
-                await apiCall(
-                  `/api/invoices/${tokenId}/dispute/evidence`,
-                  { method: 'POST', body: JSON.stringify({ statement, role }) },
+                await runAction(
+                  () => rasidClient.submitDisputeEvidence({ tokenId, statement, role }),
                   `Evidence logged on-chain for ${tokenId} by ${role} (emitted DisputeEvidenceSubmitted).`
                 );
               }}
               onOpenInvestigation={async ({ tokenId, investigationNotes }) => {
-                await apiCall(
-                  `/api/invoices/${tokenId}/dispute/investigate`,
-                  {
-                    method: 'POST',
-                    body: JSON.stringify({ investigationNotes, role: 'ARBITRATOR' }),
-                  },
+                await runAction(
+                  () => rasidClient.openArbitrationInvestigation({ tokenId, investigationNotes }),
                   `ArbitratorOrgMSP opened formal investigation on ${tokenId} (stage -> UNDER_INVESTIGATION, emitted ArbitrationInvestigationOpened).`
                 );
               }}
@@ -604,17 +538,14 @@ export default function App() {
                 adjustedFaceValuePaise,
                 rulingSummary,
               }) => {
-                await apiCall(
-                  `/api/invoices/${tokenId}/dispute/rule`,
-                  {
-                    method: 'POST',
-                    body: JSON.stringify({
+                await runAction(
+                  () =>
+                    rasidClient.ruleOnDispute({
+                      tokenId,
                       outcome,
                       adjustedFaceValuePaise,
                       rulingSummary,
-                      role: 'ARBITRATOR',
                     }),
-                  },
                   `ArbitratorOrgMSP ruled ${outcome} on ${tokenId} (emitted DisputeRuled) — token status & lender reputations updated!`
                 );
               }}

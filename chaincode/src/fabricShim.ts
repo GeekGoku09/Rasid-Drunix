@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+import { bytesToUtf8, randomHex, sha256Hex, utf8ToBytes } from './isoCrypto.ts';
 import { LedgerEventRecord, OrgMsp, PDC_INVOICE_DETAILS } from './types.ts';
 
 /**
@@ -100,11 +100,62 @@ export class DrunixLedgerState {
     this.blockNumber = 100;
   }
 
+  public exportSnapshot(): {
+    blockNumber: number;
+    worldState: Array<[string, string]>;
+    privateCollections: Array<[string, Array<[string, string]>]>;
+    events: LedgerEventRecord[];
+  } {
+    const worldStateEntries: Array<[string, string]> = [];
+    for (const [k, v] of this.worldState.entries()) {
+      worldStateEntries.push([k, bytesToUtf8(v)]);
+    }
+    const privateColEntries: Array<[string, Array<[string, string]>]> = [];
+    for (const [colName, colMap] of this.privateCollections.entries()) {
+      const entries: Array<[string, string]> = [];
+      for (const [k, v] of colMap.entries()) {
+        entries.push([k, bytesToUtf8(v)]);
+      }
+      privateColEntries.push([colName, entries]);
+    }
+    return {
+      blockNumber: this.blockNumber,
+      worldState: worldStateEntries,
+      privateCollections: privateColEntries,
+      events: [...this.events],
+    };
+  }
+
+  public importSnapshot(snapshot: {
+    blockNumber: number;
+    worldState: Array<[string, string]>;
+    privateCollections: Array<[string, Array<[string, string]>]>;
+    events: LedgerEventRecord[];
+  }): void {
+    this.worldState.clear();
+    for (const [k, v] of snapshot.worldState) {
+      this.worldState.set(k, utf8ToBytes(v));
+    }
+    this.privateCollections.clear();
+    for (const [colName, entries] of snapshot.privateCollections) {
+      const colMap = new Map<string, Uint8Array>();
+      for (const [k, v] of entries) {
+        colMap.set(k, utf8ToBytes(v));
+      }
+      this.privateCollections.set(colName, colMap);
+    }
+    if (!this.privateCollections.has(PDC_INVOICE_DETAILS)) {
+      this.privateCollections.set(PDC_INVOICE_DETAILS, new Map());
+    }
+    this.events = [...snapshot.events];
+    this.blockNumber = snapshot.blockNumber;
+  }
+
   public createContextForMsp(mspId: string, userId = 'app-user', fixedTimestamp?: string): Context {
     const ctx = new Context();
     const timestamp = fixedTimestamp ?? new Date().toISOString();
-    const txSeed = `${mspId}:${userId}:${this.blockNumber}:${timestamp}:${crypto.randomBytes(6).toString('hex')}`;
-    const txId = crypto.createHash('sha256').update(txSeed).digest('hex');
+    const txSeed = `${mspId}:${userId}:${this.blockNumber}:${timestamp}:${randomHex(6)}`;
+    const txId = sha256Hex(txSeed);
 
     ctx.clientIdentity = {
       getMSPID: () => mspId,
@@ -145,9 +196,9 @@ export class DrunixLedgerState {
         this.blockNumber += 1;
         let parsedPayload: Record<string, unknown> = {};
         try {
-          parsedPayload = JSON.parse(Buffer.from(payload).toString('utf8'));
+          parsedPayload = JSON.parse(bytesToUtf8(payload));
         } catch {
-          parsedPayload = { raw: Buffer.from(payload).toString('utf8') };
+          parsedPayload = { raw: bytesToUtf8(payload) };
         }
         const tokenId = typeof parsedPayload.tokenId === 'string' ? parsedPayload.tokenId : 'GLOBAL';
         const record: LedgerEventRecord = {

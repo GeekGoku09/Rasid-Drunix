@@ -1,4 +1,5 @@
 import { DrunixLedgerState } from '../../chaincode/src/fabricShim.ts';
+import { utf8ToBytes } from '../../chaincode/src/isoCrypto.ts';
 import { ReceivableTokenContract } from '../../chaincode/src/receivableToken.ts';
 import {
   ArbitrationOutcome,
@@ -412,7 +413,7 @@ export class RasidOrchestrator {
     await operatorCtx.stub.putPrivateData(
       'pdc_invoice_details',
       `PDC_${params.tokenId}`,
-      Buffer.from(JSON.stringify(updatedPrivate), 'utf8')
+      utf8ToBytes(JSON.stringify(updatedPrivate))
     );
 
     if (params.autoClose) {
@@ -623,5 +624,30 @@ export class RasidOrchestrator {
 
   public getEvents(): LedgerEventRecord[] {
     return this.ledger.getEvents();
+  }
+
+  public exportSnapshot() {
+    return {
+      version: 1,
+      activeAdapterKey: this.activeAdapterKey,
+      ledger: this.ledger.exportSnapshot(),
+      offChainStore: this.offChainStore.exportSnapshot(),
+      mockUpiAdapter: this.mockUpiAdapter.exportSnapshot(),
+    };
+  }
+
+  public importSnapshot(snapshot: {
+    version?: number;
+    activeAdapterKey?: 'mock_upi' | 'npci_sandbox';
+    ledger: ReturnType<DrunixLedgerState['exportSnapshot']>;
+    offChainStore: ReturnType<OffChainStore['exportSnapshot']>;
+    mockUpiAdapter: ReturnType<MockUpiAdapter['exportSnapshot']>;
+  }): void {
+    if (snapshot.activeAdapterKey === 'mock_upi' || snapshot.activeAdapterKey === 'npci_sandbox') {
+      this.activeAdapterKey = snapshot.activeAdapterKey;
+    }
+    this.ledger.importSnapshot(snapshot.ledger);
+    this.offChainStore.importSnapshot(snapshot.offChainStore);
+    this.mockUpiAdapter.importSnapshot(snapshot.mockUpiAdapter);
   }
 }
