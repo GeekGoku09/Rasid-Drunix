@@ -1,0 +1,6 @@
+{
+  "name": "Rasid — Tokenised MSME Invoices on Drunix",
+  "description": "Tokenised MSME receivables on NPCI's Drunix (Hyperledger Fabric 2.5-compatible) network with private data collections, double-financing IRN guard, multi-lender fractional funding, sub-tier child tokens, and swappable UPI/IMPS payment adapters.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,11 @@
+[
+  {
+    "name": "pdc_invoice_details",
+    "policy": "OR('SellerOrgMSP.member', 'BuyerOrgMSP.member', 'Lender1OrgMSP.member', 'Lender2OrgMSP.member', 'OperatorMSP.member', 'SubSupplierOrgMSP.member', 'ArbitratorOrgMSP.member')",
+    "requiredPeerCount": 1,
+    "maxPeerCount": 5,
+    "blockToLive": 0,
+    "memberOnlyRead": true,
+    "memberOnlyWrite": true
+  }
+]

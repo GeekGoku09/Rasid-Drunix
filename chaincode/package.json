@@ -1,0 +1,13 @@
+{
+  "name": "rasid-receivable-token-chaincode",
+  "version": "1.0.0",
+  "description": "ReceivableToken TypeScript Chaincode for NPCI Drunix / Hyperledger Fabric 2.5",
+  "main": "dist/receivableToken.js",
+  "scripts": {
+    "build": "tsc",
+    "test": "node --import tsx --test test/receivableToken.test.ts"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

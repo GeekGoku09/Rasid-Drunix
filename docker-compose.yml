@@ -1,0 +1,177 @@
+version: '3.9'
+
+networks:
+  drunix-msme-net:
+    name: drunix-msme-net
+
+volumes:
+  orderer.drunix.npci.org.in:
+  peer0.seller.drunix.npci.org.in:
+  peer0.buyer.drunix.npci.org.in:
+  peer0.lender1.drunix.npci.org.in:
+  peer0.lender2.drunix.npci.org.in:
+  peer0.operator.drunix.npci.org.in:
+  postgres-offchain-data:
+
+services:
+  # ---------------------------------------------------------------------------
+  # NPCI Drunix / Hyperledger Fabric 2.5.x Orderer (Raft Consensus)
+  # Defaults to stock hyperledger/fabric-orderer:2.5.9 if Drunix images are absent
+  # ---------------------------------------------------------------------------
+  orderer.drunix.npci.org.in:
+    container_name: orderer.drunix.npci.org.in
+    image: ${DRUNIX_ORDERER_IMAGE:-hyperledger/fabric-orderer:2.5.9}
+    environment:
+      - FABRIC_LOGGING_SPEC=INFO
+      - ORDERER_GENERAL_LISTENADDRESS=0.0.0.0
+      - ORDERER_GENERAL_LISTENPORT=7050
+      - ORDERER_GENERAL_LOCALMSPID=OrdererMSP
+      - ORDERER_GENERAL_LOCALMSPDIR=/var/hyperledger/orderer/msp
+      - ORDERER_GENERAL_TLS_ENABLED=true
+      - ORDERER_ADMIN_LISTENADDRESS=0.0.0.0:7053
+    ports:
+      - "7050:7050"
+      - "7053:7053"
+    volumes:
+      - orderer.drunix.npci.org.in:/var/hyperledger/production/orderer
+    networks:
+      - drunix-msme-net
+
+  # ---------------------------------------------------------------------------
+  # SellerOrgMSP Peer (MSME Supplier Node)
+  # ---------------------------------------------------------------------------
+  peer0.seller.drunix.npci.org.in:
+    container_name: peer0.seller.drunix.npci.org.in
+    image: ${DRUNIX_PEER_IMAGE:-hyperledger/fabric-peer:2.5.9}
+    environment:
+      - FABRIC_LOGGING_SPEC=INFO
+      - CORE_PEER_ID=peer0.seller.drunix.npci.org.in
+      - CORE_PEER_ADDRESS=peer0.seller.drunix.npci.org.in:7051
+      - CORE_PEER_LISTENADDRESS=0.0.0.0:7051
+      - CORE_PEER_CHAINCODEADDRESS=peer0.seller.drunix.npci.org.in:7052
+      - CORE_PEER_CHAINCODELISTENADDRESS=0.0.0.0:7052
+      - CORE_PEER_LOCALMSPID=SellerOrgMSP
+      - CORE_PEER_PROFILE_ENABLED=false
+    ports:
+      - "7051:7051"
+    volumes:
+      - peer0.seller.drunix.npci.org.in:/var/hyperledger/production
+    networks:
+      - drunix-msme-net
+
+  # ---------------------------------------------------------------------------
+  # BuyerOrgMSP Peer (Corporate Anchor Buyer Node)
+  # ---------------------------------------------------------------------------
+  peer0.buyer.drunix.npci.org.in:
+    container_name: peer0.buyer.drunix.npci.org.in
+    image: ${DRUNIX_PEER_IMAGE:-hyperledger/fabric-peer:2.5.9}
+    environment:
+      - FABRIC_LOGGING_SPEC=INFO
+      - CORE_PEER_ID=peer0.buyer.drunix.npci.org.in
+      - CORE_PEER_ADDRESS=peer0.buyer.drunix.npci.org.in:8051
+      - CORE_PEER_LISTENADDRESS=0.0.0.0:8051
+      - CORE_PEER_LOCALMSPID=BuyerOrgMSP
+    ports:
+      - "8051:8051"
+    volumes:
+      - peer0.buyer.drunix.npci.org.in:/var/hyperledger/production
+    networks:
+      - drunix-msme-net
+
+  # ---------------------------------------------------------------------------
+  # Lender1OrgMSP Peer (SIDBI Factoring Desk Node)
+  # ---------------------------------------------------------------------------
+  peer0.lender1.drunix.npci.org.in:
+    container_name: peer0.lender1.drunix.npci.org.in
+    image: ${DRUNIX_PEER_IMAGE:-hyperledger/fabric-peer:2.5.9}
+    environment:
+      - FABRIC_LOGGING_SPEC=INFO
+      - CORE_PEER_ID=peer0.lender1.drunix.npci.org.in
+      - CORE_PEER_ADDRESS=peer0.lender1.drunix.npci.org.in:9051
+      - CORE_PEER_LISTENADDRESS=0.0.0.0:9051
+      - CORE_PEER_LOCALMSPID=Lender1OrgMSP
+    ports:
+      - "9051:9051"
+    volumes:
+      - peer0.lender1.drunix.npci.org.in:/var/hyperledger/production
+    networks:
+      - drunix-msme-net
+
+  # ---------------------------------------------------------------------------
+  # Lender2OrgMSP Peer (Kotak Trade Receivables Node)
+  # ---------------------------------------------------------------------------
+  peer0.lender2.drunix.npci.org.in:
+    container_name: peer0.lender2.drunix.npci.org.in
+    image: ${DRUNIX_PEER_IMAGE:-hyperledger/fabric-peer:2.5.9}
+    environment:
+      - FABRIC_LOGGING_SPEC=INFO
+      - CORE_PEER_ID=peer0.lender2.drunix.npci.org.in
+      - CORE_PEER_ADDRESS=peer0.lender2.drunix.npci.org.in:10051
+      - CORE_PEER_LISTENADDRESS=0.0.0.0:10051
+      - CORE_PEER_LOCALMSPID=Lender2OrgMSP
+    ports:
+      - "10051:10051"
+    volumes:
+      - peer0.lender2.drunix.npci.org.in:/var/hyperledger/production
+    networks:
+      - drunix-msme-net
+
+  # ---------------------------------------------------------------------------
+  # OperatorMSP Peer (Settlement & UPI/IMPS Orchestrator Node)
+  # ---------------------------------------------------------------------------
+  peer0.operator.drunix.npci.org.in:
+    container_name: peer0.operator.drunix.npci.org.in
+    image: ${DRUNIX_PEER_IMAGE:-hyperledger/fabric-peer:2.5.9}
+    environment:
+      - FABRIC_LOGGING_SPEC=INFO
+      - CORE_PEER_ID=peer0.operator.drunix.npci.org.in
+      - CORE_PEER_ADDRESS=peer0.operator.drunix.npci.org.in:11051
+      - CORE_PEER_LISTENADDRESS=0.0.0.0:11051
+      - CORE_PEER_LOCALMSPID=OperatorMSP
+    ports:
+      - "11051:11051"
+    volumes:
+      - peer0.operator.drunix.npci.org.in:/var/hyperledger/production
+    networks:
+      - drunix-msme-net
+
+  # ---------------------------------------------------------------------------
+  # Off-Chain PostgreSQL Store (E-Invoice Documents, Idempotency Keys, UTR Logs)
+  # ---------------------------------------------------------------------------
+  postgres:
+    container_name: rasid-postgres
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: rasid
+      POSTGRES_PASSWORD: rasid_mock_password
+      POSTGRES_DB: rasid_offchain
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-offchain-data:/var/lib/postgresql/data
+      - ./network/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - drunix-msme-net
+
+  # ---------------------------------------------------------------------------
+  # Rasid Backend + Frontend Service
+  # ---------------------------------------------------------------------------
+  rasid-app:
+    container_name: rasid-app
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATABASE_URL=postgresql://rasid:rasid_mock_password@postgres:5432/rasid_offchain
+      - FABRIC_CHANNEL_NAME=rasid-msme-channel
+      - FABRIC_CHAINCODE_NAME=receivable_token
+      - PAYMENT_ADAPTER=mock_upi
+    ports:
+      - "3000:3000"
+    depends_on:
+      - postgres
+      - peer0.operator.drunix.npci.org.in
+    networks:
+      - drunix-msme-net

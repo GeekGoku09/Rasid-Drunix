@@ -1,0 +1,181 @@
+import crypto from 'node:crypto';
+import { LedgerEventRecord, OrgMsp, PDC_INVOICE_DETAILS } from './types.ts';
+
+/**
+ * Portable Hyperledger Fabric 2.5 / Drunix Contract API Shim & In-Memory Ledger Engine.
+ * Mirrors `fabric-contract-api` and `fabric-shim` interfaces (`Contract`, `Context`, `ChaincodeStub`, `ClientIdentity`)
+ * so the ReceivableTokenContract is 100% portable to a Drunix / Fabric 2.5 peer container while
+ * also executing deterministically in unit tests and the embedded gateway simulator.
+ */
+
+export function Info(_options?: unknown): ClassDecorator {
+  return () => {};
+}
+
+export function Transaction(_commit?: boolean): MethodDecorator {
+  return () => {};
+}
+
+export function Returns(_returnType?: string): MethodDecorator {
+  return () => {};
+}
+
+export interface ClientIdentity {
+  getMSPID(): string;
+  getID(): string;
+}
+
+export interface ChaincodeStub {
+  getTxID(): string;
+  getTxTimestamp(): string;
+  getState(key: string): Promise<Uint8Array>;
+  putState(key: string, value: Uint8Array): Promise<void>;
+  getPrivateData(collection: string, key: string): Promise<Uint8Array>;
+  putPrivateData(collection: string, key: string, value: Uint8Array): Promise<void>;
+  setEvent(name: string, payload: Uint8Array): void;
+  getAllKeysByPrefix(prefix: string): Promise<string[]>;
+}
+
+export class Context {
+  public stub!: ChaincodeStub;
+  public clientIdentity!: ClientIdentity;
+}
+
+export class Contract {
+  public name: string;
+  constructor(name = 'ReceivableTokenContract') {
+    this.name = name;
+  }
+  createContext(): Context {
+    return new Context();
+  }
+}
+
+const PDC_ALLOWED_MSPS = new Set<string>([
+  OrgMsp.SELLER,
+  OrgMsp.BUYER,
+  OrgMsp.LENDER_1,
+  OrgMsp.LENDER_2,
+  OrgMsp.OPERATOR,
+  OrgMsp.SUB_SUPPLIER,
+  OrgMsp.ARBITRATOR,
+]);
+
+/**
+ * Deterministic Drunix / Fabric 2.5 Ledger Engine for unit tests and local gateway execution.
+ * Enforces MSP private data collection policies, generates block heights & SHA-256 txIds,
+ * and broadcasts chaincode events to subscribers.
+ */
+export class DrunixLedgerState {
+  private worldState = new Map<string, Uint8Array>();
+  private privateCollections = new Map<string, Map<string, Uint8Array>>();
+  private events: LedgerEventRecord[] = [];
+  private blockNumber = 100;
+  private eventListeners: Array<(evt: LedgerEventRecord) => void> = [];
+
+  constructor() {
+    this.privateCollections.set(PDC_INVOICE_DETAILS, new Map());
+  }
+
+  public onEvent(listener: (evt: LedgerEventRecord) => void): () => void {
+    this.eventListeners.push(listener);
+    return () => {
+      this.eventListeners = this.eventListeners.filter((l) => l !== listener);
+    };
+  }
+
+  public getEvents(): LedgerEventRecord[] {
+    return [...this.events];
+  }
+
+  public getBlockHeight(): number {
+    return this.blockNumber;
+  }
+
+  public reset(): void {
+    this.worldState.clear();
+    this.privateCollections.clear();
+    this.privateCollections.set(PDC_INVOICE_DETAILS, new Map());
+    this.events = [];
+    this.blockNumber = 100;
+  }
+
+  public createContextForMsp(mspId: string, userId = 'app-user', fixedTimestamp?: string): Context {
+    const ctx = new Context();
+    const timestamp = fixedTimestamp ?? new Date().toISOString();
+    const txSeed = `${mspId}:${userId}:${this.blockNumber}:${timestamp}:${crypto.randomBytes(6).toString('hex')}`;
+    const txId = crypto.createHash('sha256').update(txSeed).digest('hex');
+
+    ctx.clientIdentity = {
+      getMSPID: () => mspId,
+      getID: () => `x509::/OU=client/CN=${userId}::/O=${mspId}`,
+    };
+
+    ctx.stub = {
+      getTxID: () => txId,
+      getTxTimestamp: () => timestamp,
+      getState: async (key: string): Promise<Uint8Array> => {
+        return this.worldState.get(key) ?? new Uint8Array();
+      },
+      putState: async (key: string, value: Uint8Array): Promise<void> => {
+        this.worldState.set(key, new Uint8Array(value));
+      },
+      getPrivateData: async (collection: string, key: string): Promise<Uint8Array> => {
+        if (!PDC_ALLOWED_MSPS.has(mspId)) {
+          throw new Error(`PDC_ACCESS_DENIED: MSP ${mspId} is not a member of private collection ${collection}`);
+        }
+        const col = this.privateCollections.get(collection);
+        if (!col) {
+          throw new Error(`PDC_NOT_FOUND: Private collection ${collection} is not configured`);
+        }
+        return col.get(key) ?? new Uint8Array();
+      },
+      putPrivateData: async (collection: string, key: string, value: Uint8Array): Promise<void> => {
+        if (!PDC_ALLOWED_MSPS.has(mspId)) {
+          throw new Error(`PDC_ACCESS_DENIED: MSP ${mspId} cannot write to private collection ${collection}`);
+        }
+        let col = this.privateCollections.get(collection);
+        if (!col) {
+          col = new Map();
+          this.privateCollections.set(collection, col);
+        }
+        col.set(key, new Uint8Array(value));
+      },
+      setEvent: (name: string, payload: Uint8Array): void => {
+        this.blockNumber += 1;
+        let parsedPayload: Record<string, unknown> = {};
+        try {
+          parsedPayload = JSON.parse(Buffer.from(payload).toString('utf8'));
+        } catch {
+          parsedPayload = { raw: Buffer.from(payload).toString('utf8') };
+        }
+        const tokenId = typeof parsedPayload.tokenId === 'string' ? parsedPayload.tokenId : 'GLOBAL';
+        const record: LedgerEventRecord = {
+          eventId: `EVT-${this.blockNumber}-${txId.slice(0, 8)}`,
+          eventName: name,
+          tokenId,
+          txId,
+          blockNumber: this.blockNumber,
+          callerMsp: mspId,
+          timestamp,
+          payload: parsedPayload,
+        };
+        this.events.unshift(record);
+        for (const listener of this.eventListeners) {
+          listener(record);
+        }
+      },
+      getAllKeysByPrefix: async (prefix: string): Promise<string[]> => {
+        const keys: string[] = [];
+        for (const k of this.worldState.keys()) {
+          if (k.startsWith(prefix)) {
+            keys.push(k);
+          }
+        }
+        return keys;
+      },
+    };
+
+    return ctx;
+  }
+}
